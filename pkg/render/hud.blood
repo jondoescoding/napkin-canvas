@@ -326,9 +326,9 @@ priv fn draw_logo(mut c: gfx.Canvas, theme: Theme, x: f32, y: f32, size: f32) ne
 }
 
 /// A keyboard shortcut as the system writes it: `⌘O` on macOS, spelled out when the UI font has no glyph
-/// for the key, and `Ctrl+O` on Linux.
+/// for the key, and `Ctrl+O` on Linux and Windows.
 priv fn command_key(ui: Ui, key: view str) -> str needs { sk.Lib } {
-    if std.os.target() is .Linux { "Ctrl+$key" } else if typeface_covers(ui, ui_typeface(ui, false), "⌘") { "⌘$key" } else { "Cmd+$key" }
+    if !(std.os.target() is .MacOs) { "Ctrl+$key" } else if typeface_covers(ui, ui_typeface(ui, false), "⌘") { "⌘$key" } else { "Cmd+$key" }
 }
 
 priv struct Hud {
