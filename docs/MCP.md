@@ -15,7 +15,7 @@ Start a server first: the app (`napkin open DIR`), or `napkin serve DIR` without
 napkin mcp
 ```
 
-**The short way.** On the app's home screen, **Copy for any agent** copies a message with this command. Paste it into the agent's chat, and the agent adds the server to its own settings. Or say it yourself: "add a local MCP server named napkin with the command `napkin mcp`".
+**The short way.** On the app's home screen, **Copy agent instructions** copies a message with this command. Paste it into the agent's chat, and the agent adds the server to its own settings. Or say it yourself: "add a local MCP server named napkin with the command `napkin mcp`".
 
 **Claude Code**
 

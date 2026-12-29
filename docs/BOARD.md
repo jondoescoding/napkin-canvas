@@ -65,7 +65,7 @@ Artboards are drawn, never executed: no JavaScript runs, and nothing is loaded f
 | `Shift+0` or `Cmd+0` | Zoom to 100% |
 | `Cmd+=` and `Cmd+-` | Zoom in and out |
 
-The badge at the top right shows the frames per second while something moves. At rest it says **Idle**: then nothing is drawn.
+`Cmd+Shift+F` toggles an optional frames-per-second badge at the top right (hidden by default; at rest it says **Idle**, when nothing is drawn).
 
 ## Tools
 
@@ -90,6 +90,7 @@ The badge at the top right shows the frames per second while something moves. At
 | `Cmd+V` | Paste copied cards, a picture, or picture files copied in Finder (PNG, JPEG, WebP, GIF, BMP, SVG, HEIC, AVIF, TIFF, up to 50 MB each). They land at the pointer, and the files go into `images` in the board's folder, where your pages can use them, all but HEIC, AVIF and TIFF, which [only cards show](DIFFERENCES.md#compared-with-chrome). Undo removes the card and keeps the file |
 | `Cmd+A` | Select every card |
 | `Cmd+E` | Export the deck as a PDF ([modes](CLI.md#pdf-export)) |
+| `Cmd+Shift+F` | Show or hide the FPS counter |
 | `Cmd+Shift+L` | Change between light and dark |
 
 The shortcuts also work on a Russian (ЙЦУКЕН) keyboard layout.

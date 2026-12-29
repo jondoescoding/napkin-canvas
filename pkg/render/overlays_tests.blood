@@ -13,6 +13,59 @@ test "element rects map from CSS px to the board" {
     assert card_connect_port(card, cam) == model.Point.new(124.0, 45.0)
 }
 
+test "card selection border radius scales with zoom to match the card border" {
+    let note = at_rect(.Note, "n1", 0.0, 0.0, 240.0, 160.0)
+    assert card_corner(note, 0.5) * 0.5 == 5.0
+    assert card_corner(note, 2.0) * 2.0 == 20.0
+    let ab = at_rect(.Artboard, "a1", 0.0, 0.0, 800.0, 600.0)
+    assert card_corner(ab, 0.5) * 0.5 == 2.0
+    assert card_corner(ab, 2.0) * 2.0 == 2.0
+    let tiny = at_rect(.Note, "n2", 0.0, 0.0, 12.0, 12.0)
+    assert card_corner(tiny, 1.0) == 6.0
+}
+
+priv fn selection_at(s: Shot, x: f64, y: f64, color: gfx.Color) -> bool {
+    let i: u64 = ((y * 2.0).to_u64() * s.w + (x * 2.0).to_u64()) * 4
+    near(s.px[i], color.r) && near(s.px[i + 1], color.g) && near(s.px[i + 2], color.b)
+}
+
+test "single selected note outline follows its rounded corners at two zooms" {
+    provide { sk.Lib, std.sys.SystemFs } {
+        let ui = Ui.new()
+        let board = model.Board.default()
+        board.cards.push(at_rect(.Note, "n1", 100.0, 100.0, 240.0, 160.0))
+        let art = NoArt {}
+        let theme = Theme.DARK
+        let selected: Vec<str> = ["n1"]
+
+        // At 0.5x: note sits at (50, 50) with a 5 px screen radius.
+        let s_half = empty_state(board, theme, art)
+        s_half.viewport = (800.0, 600.0)
+        s_half.camera = at_camera(0.0, 0.0, 0.5)
+        s_half.selected_cards = selected
+        let c_half = frame_canvas(s_half.viewport, 2.0)
+        let _ = draw_canvas_scene(mut c_half, s_half, mut ui)
+        let half = Shot { targets: [], px: shot.pixels_of_picture(c_half.finish(), ui.images, 1600, 1200), w: 1600 }
+        assert selection_at(half, 57.0, 50.0, theme.selection)
+        assert !selection_at(half, 56.0, 56.0, theme.selection)
+
+        // At 2.0x: note sits at (200, 200) with a 20 px screen radius.
+        // A square outline or fixed 10 px radius would paint (210, 200) blue instead of curving through (206, 206).
+        let s_two = empty_state(board, theme, art)
+        s_two.viewport = (800.0, 600.0)
+        s_two.camera = at_camera(0.0, 0.0, 2.0)
+        s_two.selected_cards = selected
+        let c_two = frame_canvas(s_two.viewport, 2.0)
+        let _ = draw_canvas_scene(mut c_two, s_two, mut ui)
+        let two = Shot { targets: [], px: shot.pixels_of_picture(c_two.finish(), ui.images, 1600, 1200), w: 1600 }
+        assert !selection_at(two, 210.0, 200.0, theme.selection)
+        assert selection_at(two, 206.0, 206.0, theme.selection)
+        assert selection_at(two, 224.0, 200.0, theme.selection)
+
+        ui.free()
+    }
+}
+
 test "labels and units" {
     assert element_label(some_element()) == "h1.h2.title"
     assert parse_css_px("64px") == .Some(64.0)

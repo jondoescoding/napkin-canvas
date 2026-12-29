@@ -280,3 +280,36 @@ test "a pasted picture becomes a file and a card, and undo leaves the file" {
         assert v.board.cards.is_empty() && v.toast.take() is .Some(t) && t.text == "Not pasted: the folder images cannot be made"
     }
 }
+
+test "pdf save dialog does not silently overwrite an existing pdf when adding the extension" {
+    provide { std.sys.Host, gpu.Metal, mac.ImageIo, mac.Sys, mac.Waker, sk.Lib } {
+        let temp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let dir = canonical(temp.path())
+        std.sys.Fs.write("$dir/01-slide.html", std.bytes.of_str("<!doctype html><h1>Slide</h1>"))?
+        let running = server_in(dir, "pdf-save", true)?
+        defer running.close()
+        let v = quiet_view(running)?
+        defer BoardView.free(move v)
+
+        // Missing target: appending `.pdf` writes cleanly.
+        let fresh = "$dir/fresh"
+        v.pending_pdf = .Some(PendingPdfExport { token: 1, ids: [], compression: .Original })
+        assert v.on_pdf_dialog(1, .Some(fresh))
+        assert is_file("$dir/fresh.pdf")
+
+        // Existing target when user typed `report` without `.pdf`: must not overwrite silently.
+        let existing = "$dir/report.pdf"
+        std.sys.Fs.write(existing, std.bytes.of_str("keep-me"))?
+        v.pending_pdf = .Some(PendingPdfExport { token: 2, ids: [], compression: .Original })
+        assert v.on_pdf_dialog(2, .Some("$dir/report"))
+        assert text_of(existing)? == "keep-me"
+        assert v.toast.take() is .Some(t) && t.text.contains("report.pdf already exists")
+
+        // Existing target when picker already confirmed `report.pdf`: overwrites.
+        v.pending_pdf = .Some(PendingPdfExport { token: 3, ids: [], compression: .Original })
+        assert v.on_pdf_dialog(3, .Some(existing.clone()))
+        let pdf_bytes = std.sys.Fs.read(existing)?
+        assert pdf_bytes.len() > 7 && pdf_bytes[0] == '%' && pdf_bytes[1] == 'P' && pdf_bytes[2] == 'D' && pdf_bytes[3] == 'F'
+    }
+}
