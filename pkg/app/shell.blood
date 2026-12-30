@@ -391,8 +391,17 @@ fn Screens.on_event(mut s: Screens, event: mac.Event, qa: Qa) -> bool needs { Ap
         }
         .FilesHovered { x, y, count } => if s.showing == .Board { s.pass_on(.FilesHovered { x, y: y - strip_height(), count }) }
         .FilesDropped { x, y, paths } => s.on_files_dropped(model.Point.new(x, y - strip_height()), paths)
-        // The panel belongs to it, whatever shows by now.
-        .DialogClosed { .. } => s.home.on_event(mut s.ui, event)
+        // Route Save As completions to any board waiting on a PDF export, else to the home screen.
+        .DialogClosed { token, path } => {
+            let handled = false
+            for i in 0..s.tab_count() {
+                if s.tabs[i].is_open() && s.tabs[i].view[0].on_pdf_dialog(token, path.clone()) {
+                    handled = true
+                    break
+                }
+            }
+            if !handled { s.home.on_event(mut s.ui, event) }
+        }
         _ => s.pass_on(event)
     }
     s.follow_up()

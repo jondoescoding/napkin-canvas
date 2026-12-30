@@ -139,7 +139,7 @@ napkin patch my-examples/demo-deck/01-cover.html --selector .hero-title --text "
 
 ## Connect an agent
 
-On the home screen, press **Copy for any agent** and paste the text into your agent's chat. The agent then adds Napkin Canvas to its own settings.
+On the home screen, press **Copy agent instructions** and paste the text into your agent's chat. The agent then adds Napkin Canvas to its own settings.
 
 To do it yourself, add a local MCP server with the command `napkin mcp`. For example:
 
