@@ -34,6 +34,13 @@ fn play_create(h: Harness) needs { PlayServices } fails { Trouble } {
     for bad in ["../escape.html", "slides/../../escape.html", "/tmp/outside.html", "notes.txt", "style.css"] {
         assert h.status("artboard.create", "{'path':'$bad'}")? == 400
     }
+
+    // Relative multibyte Unicode filenames work without UTF-8 boundary traps.
+    let cjk = h.ok("artboard.create", "Fable", "{'path':'中.html','title':'中文','body':'<h1>Hi</h1>'}")?
+    assert cjk.at("relPath") == "中.html"
+    assert is_file("${h.workspace}/中.html")
+    assert h.ok("artboard.inspect", "Fable", "{'cardId':'${cjk.at("id")}','selector':'h1'}")?.at("elements.0.text") == "Hi"
+
     duplicate_pricing(h, created.at("id"))?
 }
 
@@ -73,7 +80,7 @@ fn play_files(h: Harness) needs { PlayServices } fails { Trouble } {
     // Writing again makes the file anew; only a patch keeps its mode.
     set_mode("${h.workspace}/styles/extra.css", 0o600)?
     h.ok("file.write", "Fable", "{'path':'styles/extra.css','content':'p {}'}")?
-    assert mode_of("${h.workspace}/styles/extra.css")? == 0o644
+    if !(std.os.target() is .Windows) { assert mode_of("${h.workspace}/styles/extra.css")? == 0o644 }
 
     // Bytes, in base64.
     let png = h.ok("file.write", "Fable", "{'path':'assets/pixel.png','content':'$PIXEL_PNG','encoding':'base64'}")?

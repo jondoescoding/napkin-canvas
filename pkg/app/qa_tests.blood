@@ -1,0 +1,39 @@
+namespace app
+
+test "loopback QA requires a separate secret before listening" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("NAPKIN_TOKEN", "12345678901234567890123456789012")])?) } {
+        assert qa_token().is_none()
+    }
+    for (value, valid) in [("", false), ("short", false), ("                                ", false), ("12345678901234567890123456789012", true)] {
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("NAPKIN_QA_TOKEN", value.clone())])?) } {
+            assert qa_token().is_some() == valid
+        }
+    }
+}
+
+test "only authenticated loopback commands reach the window" {
+    provide { Machine } {
+        let q = Qa.new("")
+        defer q.release()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        let secret = "12345678901234567890123456789012"
+        for token in ["", "12345678901234567890123456789013", secret.clone()] {
+            let client = std.sys.Net.connect(addr, .None)?
+            defer std.sys.Net.close_quiet(move client)
+            let peer = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move peer)
+            let auth = if token.is_empty() { "" } else { ",\"token\":\"$token\"" }
+            std.sys.Net.send(client, std.bytes.of_str("{\"op\":\"state\"$auth}\n"))?
+            let _ = q.answers.send("ok")
+            q.serve(peer, .Some(secret.clone()))
+            if token == secret {
+                assert q.asked.try_recv() is .Ok(cmd) && cmd.op == "state" && cmd.token.is_empty()
+            } else {
+                assert q.asked.try_recv().is_err()
+                assert q.answers.try_recv() is .Ok(_)
+            }
+        }
+    }
+}

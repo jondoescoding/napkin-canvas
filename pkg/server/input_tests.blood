@@ -68,6 +68,17 @@ test "text helpers match Rust's" {
     assert parent_path("/").is_none()
     assert strip_base("/a//b/./c", "/a/b/") == .Some("c")
     assert strip_base("/ab/c", "/a").is_none()
+    // Multibyte UTF-8 filenames must not panic when checking for a Windows drive prefix.
+    assert !is_abs_path("中.html")
+    assert !is_abs_path("Ёжик.html")
+    assert !is_abs_path("🥖/slide.html")
+    assert file_name("中.html") == .Some("中.html")
+    assert join_path("/deck", "中.html") == "/deck/中.html"
+    if !(std.os.target() is .Windows) {
+        assert strip_base("/deck/a\\b.html", "/deck") == .Some("a\\b.html")
+        assert file_name("/deck/a\\b.html") == .Some("a\\b.html")
+        assert parent_path("/deck/a\\b.html") == .Some("/deck")
+    }
 }
 
 test "objects are written with their names in order" {

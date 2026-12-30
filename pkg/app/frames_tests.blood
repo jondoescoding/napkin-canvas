@@ -71,7 +71,7 @@ test "when the graphics card fails three times the CPU draws the window" {
 
 test "a graphics card that goes away and comes back draws the window again" {
     provide { gpu.Metal, sk.Lib } {
-        if !(std.os.target() is .Linux) { return }
+        if !(std.os.target() is .Linux | .Windows) { return }
         let first = mac.metal.new_device()
         if first == 0 { return }
         let image = sk.Image.from_rgba(8, 8, true, Vec.zeroed_u8(8 * 8 * 4))
@@ -87,7 +87,9 @@ test "a graphics card that goes away and comes back draws the window again" {
         mac.metal.lose(first)
         assert mac.metal.is_lost(first)
         // Nothing to say: it goes on with the next device
-        while f.failures == 0 { let _ = f.paint(first, queue, target, 32, 16, p, images) }
+        for _ in 0..8 {
+            if !f.paint(first, queue, target, 32, 16, p, images) { break }
+        }
         assert f.losses == 1 && f.notice.is_none() && f.device() == 0
 
         let second = mac.metal.new_device()
@@ -106,5 +108,39 @@ test "a graphics card that goes away and comes back draws the window again" {
         f.free()
         for o in [target, queue, first, other, other_queue, second] { mac.metal.free(o) }
         image.free()
+    }
+}
+
+test "a Windows window replaces a lost device and can show pixels with no Direct3D" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Drawing, std.sys.Host } {
+        mac.open(mac.WindowConfig { app_name: "Napkin test", title: "Graphics recovery", width: 320.0, height: 200.0, activate: false, behind: true })?
+        defer mac.close()
+        let ui = render.Ui.new()
+        defer render.Ui.free(move ui)
+        let first = mac.metal_device()
+        let frames = Frames.on(first, mac.metal_queue(), "")
+        defer frames.free()
+        if first != 0 {
+            mac.metal.lose(first)
+            assert frames.begin().is_none()
+            let second = mac.metal_device()
+            assert second != first && mac.metal.is_lost(first)
+            if second != 0 {
+                let .Some(frame) = move frames.begin() else { assert false; return }
+                frame.canvas.clear(gfx.rgb(0x003355))
+                frames.finish(move frame, ui)
+                assert frames.shown == 1
+                mac.metal.lose(second)
+                assert frames.begin().is_none()
+            }
+        }
+        assert frames.is_by_cpu() && mac.metal_device() == 0
+        let shown = frames.shown
+        let .Some(frame) = move frames.begin() else { assert false; return }
+        assert frame.drawable.texture == 0
+        frame.canvas.clear(gfx.rgb(0x005533))
+        frames.finish(move frame, ui)
+        assert frames.shown == shown + 1 && frames.failures == 0
     }
 }
