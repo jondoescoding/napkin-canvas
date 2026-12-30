@@ -44,6 +44,7 @@ try {
         Write-Error ("failed: " + ($failed -join ' '))
         exit 1
     }
+    if ($args.Count -eq 0) { & (Join-Path $PSScriptRoot 'test-shortcut.ps1') }
 } finally {
     Pop-Location
 }

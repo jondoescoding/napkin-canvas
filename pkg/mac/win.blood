@@ -78,6 +78,7 @@ pub extern service Win32 {
     @target(os: "windows") fn d3d_window_device() -> u64 = "nk_d3d_window_device"
     @target(os: "windows") fn d3d_window_queue() -> u64 = "nk_d3d_window_queue"
     @target(os: "windows") fn d3d_next_frame(mut w: u32, mut h: u32) -> u64 = "nk_d3d_next_frame"
+    @target(os: "windows") fn d3d_use_cpu() = "nk_d3d_use_cpu"
     @target(os: "windows") fn d3d_present() = "nk_d3d_present"
 }
 
@@ -163,7 +164,7 @@ priv fn win_raw_event(raw: WinRawEvent, text: str) -> Option<Event> needs { Sys 
                 y: py,
             })
         }
-        14 => .Some(.KeyboardInput(win_key_event(raw.u0, raw.u1, raw.flags, text)))
+        14 => .Some(win_key_input(raw.u0, raw.u1, raw.flags, raw.u64_0.to_u32(), text))
         15 => .Some(.ModifiersChanged(win_modifiers(raw.u0)))
         16 => .Some(.Ime(.Preedit(text.clone(), .None)))
         17 => .Some(.Ime(.Commit(text.clone())))

@@ -18,7 +18,7 @@ priv fn open_command(exe: str, board: model.BoardRecord, theme: render.ThemeMode
     let quiet = Quiet.asked() != .No
     let env: Vec<str> = []
     for pair in std.sys.Env.vars() {
-        if pair.0 != "NAPKIN_QA_SOCK" { env.push("${pair.0}=${pair.1}") }
+        if !pair.0.eq_ignore_ascii_case("NAPKIN_QA_SOCK") && !pair.0.eq_ignore_ascii_case("NAPKIN_QA_TOKEN") { env.push("${pair.0}=${pair.1}") }
     }
     if quiet { env.push("NAPKIN_QA_SOCK=") }
     cmd.env = .Some(move env)

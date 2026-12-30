@@ -1,5 +1,16 @@
 namespace mac
 
+test "AltGr commits text without triggering the shortcut on the physical key" {
+    for letter in ["@", "€", "ą"] {
+        assert win_key_input(0x10, 0x51, 1 | 4, 2 | 4, letter) is .Ime(.Commit(s)) && s == letter
+    }
+    assert win_key_input(0x10, 0x51, 1 | 2 | 4, 1 | 2 | 4, "Ω") is .Ime(.Commit(s)) && s == "Ω"
+    assert win_key_input(0x10, 0x51, 1, 2, "") is .KeyboardInput(ctrl) && ctrl.text.is_none()
+    assert win_key_input(0x10, 0x51, 1, 2 | 4, "") is .KeyboardInput(_)
+    assert win_key_input(0x10, 0x51, 0, 2 | 4, "") is .KeyboardInput(up) && up.state == .Released
+    assert win_key_input(0x10, 0x51, 1 | 4, 0, "q") is .KeyboardInput(q) && q.text == .Some("q")
+}
+
 test "Windows scan codes and virtual keys translate to mac.KeyEvent" {
     let pressed_a = win_key_event(0x1E, 0x41, 1 | 4, "a")
     assert pressed_a.physical_key == .Code(.KeyA)

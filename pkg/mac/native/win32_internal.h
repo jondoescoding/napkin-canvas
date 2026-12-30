@@ -165,6 +165,7 @@ void nk_frame_free(void);
 bool nk_frame_message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT *out);
 void nk_win_uncloak(void);
 int32_t nk_d3d_swapchain_active(void);
+void nk_d3d_use_cpu(void);
 void nk_d3d_window_shutdown(void);
 
 #endif

@@ -284,7 +284,7 @@ pub fn set_ime_cursor_area(x: f64, y: f64, width: f64, height: f64) needs { Sys 
 // -- Metal --
 
 /// `id<MTLDevice>`, `id<MTLCommandQueue>` and `CAMetalLayer *`, valid until `close()`. On Linux those of
-/// `native/vulkan.c`, without a layer; they are others after a `next_drawable()` that found the graphics card gone.
+/// `native/vulkan.c`, on Windows those of `native/win32_d3d11.c`. They can change at `next_drawable()`.
 pub fn metal_device() -> u64 needs { Sys } {
     if std.os.target() is .MacOs { handle_of(with_shell({ s => s.device })) }
     else if std.os.target() is .Windows { Win32.d3d_window_device() }
@@ -310,7 +310,7 @@ priv fn handle_of(o: Option<Obj>) -> u64 {
     }
 }
 
-/// The `id<MTLTexture>` of the next frame and its size in pixels.
+/// The next frame and its size in pixels. Texture zero means a Windows software surface.
 @derive(Copy)
 pub struct Drawable {
     pub texture: u64,
@@ -319,13 +319,14 @@ pub struct Drawable {
 }
 
 /// `None` when the layer has no frame to give right now: ask for a redraw and try then. Each
-/// one must be followed by `present()` or `discard_drawable()`.
+/// one must be followed by `present()`, `present_pixels()` or `discard_drawable()`.
 pub fn next_drawable() -> Option<Drawable> needs { Sys } {
     if std.os.target() is .MacOs { return take_drawable() }
     if std.os.target() is .Windows {
         let (width, height): (u32, u32) = (0, 0)
         let texture = Win32.d3d_next_frame(mut width, mut height)
-        return if texture == 0 { .None } else { .Some(Drawable { texture, width, height }) }
+        if width == 0 || height == 0 { return .None }
+        return .Some(Drawable { texture, width, height })
     }
     if std.os.target() is .Linux {
         let (width, height): (u32, u32) = (0, 0)
@@ -352,6 +353,16 @@ priv fn take_drawable() -> Option<Drawable> needs { Sys } {
         width: Kit.u64_of(texture, sel(c"width")).to_u32(),
         height: Kit.u64_of(texture, sel(c"height")).to_u32(),
     })
+}
+
+/// On Windows GDI can show the CPU's pixels even without a working Direct3D device.
+pub fn use_software_surface() needs { Sys } {
+    if std.os.target() is .Windows { Win32.d3d_use_cpu() }
+}
+
+pub fn present_pixels(bgra: [u8], w: i32, h: i32) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Win32.present_bgra(bgra, w, h) != 0 }
+    false
 }
 
 /// Shows the frame after the work already on the queue.

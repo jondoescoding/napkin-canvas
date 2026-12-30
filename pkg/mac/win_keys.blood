@@ -148,6 +148,13 @@ fn win_vk_named(vk: u32) -> Option<NamedKey> {
     }
 }
 
+fn win_key_input(sc: u32, vk: u32, flags: u32, modifiers: u32, text: str) -> Event {
+    // Windows reports AltGr as Ctrl+Alt. Its text belongs to the editor before shortcut lookup.
+    let held = win_modifiers(modifiers)
+    if held.meta && held.alt && (flags & 5) == 5 && !text.is_empty() { return .Ime(.Commit(text.clone())) }
+    .KeyboardInput(win_key_event(sc, vk, flags, text))
+}
+
 fn win_key_event(sc: u32, vk: u32, flags: u32, text: str) -> KeyEvent {
     let pressed = (flags & 1) != 0
     let repeat = (flags & 2) != 0

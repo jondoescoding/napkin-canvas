@@ -131,14 +131,14 @@ static void apply_dwm_theme(HWND hwnd, int32_t dark) {
 }
 
 static void free_dib(void) {
+    if (g_nk_win.mem_dc) {
+        DeleteDC(g_nk_win.mem_dc);
+        g_nk_win.mem_dc = NULL;
+    }
     if (g_nk_win.dib) {
         DeleteObject(g_nk_win.dib);
         g_nk_win.dib = NULL;
         g_nk_win.dib_bits = NULL;
-    }
-    if (g_nk_win.mem_dc) {
-        DeleteDC(g_nk_win.mem_dc);
-        g_nk_win.mem_dc = NULL;
     }
     g_nk_win.dib_w = 0;
     g_nk_win.dib_h = 0;
@@ -210,7 +210,7 @@ static void handle_key_msg(HWND hwnd, WPARAM wParam, LPARAM lParam, bool pressed
                     if (n > 0) {
                         utf8_len = (size_t)n;
                         key_flags |= 4u; // has typed text
-                        g_nk_win.suppress_next_char = 1;
+                        g_nk_win.suppress_next_char += rc;
                     }
                 }
             } else if (rc < 0) {
@@ -225,6 +225,7 @@ static void handle_key_msg(HWND hwnd, WPARAM wParam, LPARAM lParam, bool pressed
     ev.flags = key_flags;
     ev.u0 = sc;
     ev.u1 = vk;
+    ev.u64_0 = g_nk_win.modifiers;
     nk_win_push_event(&ev, utf8_len > 0 ? utf8 : NULL, utf8_len);
     (void)hwnd;
 }
@@ -418,6 +419,7 @@ static LRESULT CALLBACK nk_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         }
         case WM_KILLFOCUS: {
             g_nk_win.modifiers = 0;
+            g_nk_win.suppress_next_char = 0;
             NkWinEvent ev;
             memset(&ev, 0, sizeof(ev));
             ev.kind = NK_EV_FOCUSED;
@@ -539,11 +541,13 @@ static LRESULT CALLBACK nk_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         case WM_SYSKEYUP:
             handle_key_msg(hwnd, wParam, lParam, false);
             return 0;
+        case WM_SYSCHAR:
         case WM_CHAR: {
             if (g_nk_win.suppress_next_char) {
-                g_nk_win.suppress_next_char = 0;
+                g_nk_win.suppress_next_char--;
                 return 0;
             }
+            if (msg == WM_SYSCHAR) break;
             WCHAR wc = (WCHAR)wParam;
             if (wc >= 32 && wc != 127) {
                 WCHAR pair[2] = { wc, 0 };
@@ -919,7 +923,7 @@ void nk_win_set_ime_cursor_area(double x, double y, double w, double h) {
 
 int32_t nk_win_present_bgra(const uint8_t *bgra, size_t len, int32_t w, int32_t h) {
     if (!g_nk_win.hwnd || !bgra || w <= 0 || h <= 0) return 0;
-    if (nk_d3d_swapchain_active()) nk_d3d_window_shutdown();
+    if (nk_d3d_swapchain_active()) return 0;
     size_t needed = (size_t)w * (size_t)h * 4;
     if (len < needed) return 0;
 
@@ -951,8 +955,9 @@ int32_t nk_win_present_bgra(const uint8_t *bgra, size_t len, int32_t w, int32_t 
 
     HDC hdc = GetDC(g_nk_win.hwnd);
     if (!hdc) return 0;
-    BitBlt(hdc, 0, 0, w, h, g_nk_win.mem_dc, 0, 0, SRCCOPY);
+    BOOL shown = BitBlt(hdc, 0, 0, w, h, g_nk_win.mem_dc, 0, 0, SRCCOPY);
     ReleaseDC(g_nk_win.hwnd, hdc);
+    if (!shown) return 0;
     ValidateRect(g_nk_win.hwnd, NULL);
     nk_win_uncloak();
     return 1;

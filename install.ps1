@@ -49,14 +49,16 @@ function Set-UserPath([string]$AddDir, [string]$RemoveDir) {
     return (-not $found)
 }
 
-function New-StartMenuShortcut([string]$TargetExe) {
-    $programsDir = [Environment]::GetFolderPath('Programs')
+function New-StartMenuShortcut {
+    param([string]$TargetExe, [string]$ProgramsDir)
     if (-not $programsDir) { return $null }
-    $oldShortcut = Join-Path $programsDir 'Napkin.lnk'
-    if (Test-Path -LiteralPath $oldShortcut) { Remove-Item -LiteralPath $oldShortcut -Force -ErrorAction SilentlyContinue }
     $shortcutPath = Join-Path $programsDir 'Napkin Canvas.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $sc = $shell.CreateShortcut($shortcutPath)
+    if ((Test-Path -LiteralPath $shortcutPath) -and $sc.TargetPath -ne $TargetExe) {
+        Write-Warning "Leaving existing shortcut to another application in place: $shortcutPath"
+        return $null
+    }
     $sc.TargetPath = $TargetExe
     $sc.WorkingDirectory = Split-Path -Parent $TargetExe
     $sc.IconLocation = "$TargetExe,0"
@@ -146,7 +148,7 @@ try {
     if (-not $env:NAPKIN_INSTALL_DIR) {
         $removeOld = if ($pathTarget -ne $installDir) { $installDir } else { '' }
         $addedPath = Set-UserPath $pathTarget $removeOld
-        $shortcut = New-StartMenuShortcut (Join-Path $installDir 'Napkin Canvas.exe')
+        $shortcut = New-StartMenuShortcut (Join-Path $installDir 'Napkin Canvas.exe') ([Environment]::GetFolderPath('Programs'))
     }
 
     Write-Host "Installed $ver to: $installDir"

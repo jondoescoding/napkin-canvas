@@ -150,8 +150,11 @@ target/release/napkin api artboard.list '{}' --url http://127.0.0.1:4400
 HOME=$S NAPKIN_HOME=$S/.napkin NAPKIN_QA_SOCK=$S/qa.sock target/release/napkin open "$S/deck" --port 4401 &
 ```
 
-`NAPKIN_QA_SOCK` turns on a local socket for testing (`pkg/app/qa.blood`). It answers only the user
-the app runs as. Each connection takes one JSON command and answers with the state of the screen after the next frame.
+`NAPKIN_QA_SOCK` turns on a local socket for testing (`pkg/app/qa.blood`). A Unix socket checks the
+user of the connecting process. For loopback TCP (`127.0.0.1:PORT`, including Windows), set `NAPKIN_QA_TOKEN`
+to a fresh random secret (32–128 printable ASCII characters without spaces) and include it in the `token`
+field of each command. Keep it separate from the HTTP server token. Each connection takes one newline-terminated
+JSON command (up to 1 MiB in two seconds) and answers with the state of the screen after the next frame.
 The commands are `state`, `redraw`, `move`, `click`, `double_click`, `drag`, `wheel`, `click_hud`
 (by control id), `element_rect`, `shortcut`, `editor_key`, `ime_commit`, `quit`, and on the home screen
 `open_folder`. `real_key` and `real_mouse` post events to the program itself, which then go the way of real ones: on a Mac from AppKit on, on Linux from the queue behind X. The `state` answer includes `window_id`, so a picture of the window is

@@ -53,7 +53,7 @@ typedef struct NkD3dDevice {
     ID3D11Buffer *cb_draw;   /* b2: 32 bytes (uint4 buf_off, uint base_instance, uint3 pad) */
     uint32_t max_tex;
     uint64_t mem_bytes;
-    int lost;
+    _Atomic int lost;
 } NkD3dDevice;
 
 typedef struct NkD3dQueue {
@@ -123,6 +123,10 @@ typedef struct NkD3dPass {
 /* Window-owned D3D11 swapchain state. */
 static NkD3dDevice *g_win_dev = NULL;
 static NkD3dQueue *g_win_queue = NULL;
+/* Raster jobs borrow the device until the window's workers join. Retry once, then use GDI. */
+static NkD3dDevice *g_retired[2];
+static unsigned g_retired_count;
+static bool g_software;
 static IDXGISwapChain1 *g_swapchain = NULL;
 static NkD3dTexture g_backbuffer;
 static uint32_t g_swap_w = 0;
@@ -325,7 +329,7 @@ uint64_t nk_d3d_new_device(void) {
 
 uint64_t nk_d3d_new_queue(uint64_t dev_h) {
     NkD3dDevice *d = (NkD3dDevice *)(uintptr_t)dev_h;
-    if (!d || d->hdr.kind != NK_D3D_DEVICE) return 0;
+    if (!d || d->hdr.kind != NK_D3D_DEVICE || d->lost) return 0;
     NkD3dQueue *q = (NkD3dQueue *)calloc(1, sizeof(*q));
     if (!q) return 0;
     q->hdr.kind = NK_D3D_QUEUE;
@@ -502,7 +506,7 @@ uint64_t nk_d3d_buffer_len(uint64_t buf_h) {
 
 uint64_t nk_d3d_new_texture(uint64_t dev_h, uint32_t format, uint32_t w, uint32_t h, uint32_t mips, uint32_t target) {
     NkD3dDevice *d = (NkD3dDevice *)(uintptr_t)dev_h;
-    if (!d || d->hdr.kind != NK_D3D_DEVICE) return 0;
+    if (!d || d->hdr.kind != NK_D3D_DEVICE || d->lost) return 0;
     if (w == 0 || h == 0 || w > d->max_tex || h > d->max_tex) return 0;
 
     DXGI_FORMAT fmt = dxgi_format_of(format);
@@ -676,7 +680,7 @@ uint64_t nk_d3d_memory(uint64_t dev_h) {
 
 uint64_t nk_d3d_new_commands(uint64_t queue_h) {
     NkD3dQueue *q = (NkD3dQueue *)(uintptr_t)queue_h;
-    if (!q || q->hdr.kind != NK_D3D_QUEUE) return 0;
+    if (!q || q->hdr.kind != NK_D3D_QUEUE || q->owner->lost) return 0;
     NkD3dCommands *c = (NkD3dCommands *)calloc(1, sizeof(*c));
     if (!c) return 0;
     c->hdr.kind = NK_D3D_COMMANDS;
@@ -691,7 +695,7 @@ void nk_d3d_make_mips(uint64_t cmd_h, uint64_t tex_h) {
     NkD3dCommands *c = (NkD3dCommands *)(uintptr_t)cmd_h;
     NkD3dTexture *t = (NkD3dTexture *)(uintptr_t)tex_h;
     if (!c || c->hdr.kind != NK_D3D_COMMANDS || !t || t->hdr.kind != NK_D3D_TEXTURE) return;
-    if (!t->mips || !t->srv) return;
+    if (t->owner != c->owner || !t->mips || !t->srv) return;
     EnterCriticalSection(&c->owner->lock);
     ID3D11DeviceContext_GenerateMips(c->owner->ctx, t->srv);
     LeaveCriticalSection(&c->owner->lock);
@@ -703,6 +707,7 @@ uint32_t nk_d3d_copy_whole(uint64_t cmd_h, uint64_t from_h, uint64_t to_h) {
     NkD3dTexture *b = (NkD3dTexture *)(uintptr_t)to_h;
     if (!c || c->hdr.kind != NK_D3D_COMMANDS) return 0;
     if (!a || a->hdr.kind != NK_D3D_TEXTURE || !b || b->hdr.kind != NK_D3D_TEXTURE) return 0;
+    if (a->owner != c->owner || b->owner != c->owner) return 0;
     if (a->w != b->w || a->h != b->h || a->format != b->format) return 0;
     EnterCriticalSection(&c->owner->lock);
     ID3D11DeviceContext_CopyResource(c->owner->ctx, (ID3D11Resource *)b->tex, (ID3D11Resource *)a->tex);
@@ -717,6 +722,7 @@ uint64_t nk_d3d_new_pass(
     NkD3dCommands *c = (NkD3dCommands *)(uintptr_t)cmd_h;
     NkD3dTexture *t = (NkD3dTexture *)(uintptr_t)target_h;
     if (!c || c->hdr.kind != NK_D3D_COMMANDS || !t || t->hdr.kind != NK_D3D_TEXTURE || !t->rtv) return 0;
+    if (t->owner != c->owner || c->owner->lost) return 0;
 
     NkD3dPass *pass = (NkD3dPass *)calloc(1, sizeof(*pass));
     if (!pass) return 0;
@@ -808,7 +814,7 @@ void nk_d3d_texture(uint64_t pass_h, uint64_t tex_h, uint32_t slot) {
     if (!pass || pass->hdr.kind != NK_D3D_PASS || slot > 3) return;
     ID3D11ShaderResourceView *srv = NULL;
     NkD3dTexture *t = (NkD3dTexture *)(uintptr_t)tex_h;
-    if (t && t->hdr.kind == NK_D3D_TEXTURE) srv = t->srv;
+    if (t && t->hdr.kind == NK_D3D_TEXTURE && t->owner == pass->owner) srv = t->srv;
     ID3D11DeviceContext_PSSetShaderResources(pass->owner->ctx, slot, 1, &srv);
 }
 
@@ -841,8 +847,7 @@ void nk_d3d_commit(uint64_t cmd_h) {
     NkD3dCommands *c = (NkD3dCommands *)(uintptr_t)cmd_h;
     if (!c || c->hdr.kind != NK_D3D_COMMANDS) return;
     EnterCriticalSection(&c->owner->lock);
-    HRESULT removed = ID3D11Device_GetDeviceRemovedReason(c->owner->dev);
-    if (FAILED(removed)) {
+    if (nk_d3d_is_lost(cmd_h)) {
         c->state = 2;
         c->waited = 1;
         c->end_ns = qpc_now_ns();
@@ -869,13 +874,17 @@ void nk_d3d_wait(uint64_t cmd_h) {
     if (c->state == 0) nk_d3d_commit(cmd_h);
     if (c->waited || !c->done_query) return;
     for (;;) {
+        if (c->owner->lost) {
+            c->state = 2;
+            break;
+        }
         BOOL done = FALSE;
         EnterCriticalSection(&c->owner->lock);
         HRESULT hr = ID3D11DeviceContext_GetData(c->owner->ctx, (ID3D11Asynchronous *)c->done_query, &done, sizeof(done), 0);
         LeaveCriticalSection(&c->owner->lock);
         if (hr == S_OK && done) break;
-        if (hr != S_FALSE) {
-            if (FAILED(ID3D11Device_GetDeviceRemovedReason(c->owner->dev))) c->state = 2;
+        if (hr != S_FALSE || nk_d3d_is_lost(cmd_h)) {
+            c->state = 2;
             break;
         }
         SwitchToThread();
@@ -1016,10 +1025,7 @@ static int acquire_backbuffer(uint32_t w, uint32_t h) {
     return 1;
 }
 
-static int ensure_window_d3d(void) {
-    if (g_win_dev && g_win_queue && g_swapchain) return 1;
-    if (!g_nk_win.hwnd) return 0;
-
+static int create_window_d3d(void) {
     NkD3dDevice *d = create_d3d_device();
     if (!d) return 0;
 
@@ -1082,6 +1088,36 @@ static int ensure_window_d3d(void) {
     return 1;
 }
 
+static void detach_window_d3d(void) {
+    if (!g_win_dev) return;
+    g_win_dev->lost = 1;
+    EnterCriticalSection(&g_win_dev->lock);
+    ID3D11DeviceContext_ClearState(g_win_dev->ctx);
+    release_backbuffer();
+    IDXGISwapChain1_Release(g_swapchain);
+    ID3D11DeviceContext_Flush(g_win_dev->ctx);
+    LeaveCriticalSection(&g_win_dev->lock);
+    g_swapchain = NULL;
+    nk_d3d_free((uint64_t)(uintptr_t)g_win_queue);
+    g_win_queue = NULL;
+    g_retired[g_retired_count++] = g_win_dev;
+    g_win_dev = NULL;
+    g_swap_w = g_swap_h = 0;
+}
+
+void nk_d3d_use_cpu(void) {
+    detach_window_d3d();
+    g_software = true;
+}
+
+static int ensure_window_d3d(void) {
+    if (g_software || !g_nk_win.hwnd) return 0;
+    if (g_win_dev) return 1;
+    if (g_retired_count < sizeof(g_retired) / sizeof(*g_retired) && create_window_d3d()) return 1;
+    g_software = true;
+    return 0;
+}
+
 uint64_t nk_d3d_window_device(void) {
     if (!ensure_window_d3d()) return 0;
     return (uint64_t)(uintptr_t)g_win_dev;
@@ -1093,9 +1129,14 @@ uint64_t nk_d3d_window_queue(void) {
 }
 
 uint64_t nk_d3d_next_backbuffer(uint32_t w, uint32_t h) {
-    if (w == 0 || h == 0 || !ensure_window_d3d()) return 0;
-    if (!acquire_backbuffer(w, h)) return 0;
-    return (uint64_t)(uintptr_t)&g_backbuffer;
+    if (w == 0 || h == 0) return 0;
+    /* Change devices only between frames. A failed Present must not invalidate the caller's queue. */
+    while (ensure_window_d3d()) {
+        if (!nk_d3d_is_lost((uint64_t)(uintptr_t)g_win_dev) && acquire_backbuffer(w, h))
+            return (uint64_t)(uintptr_t)&g_backbuffer;
+        detach_window_d3d();
+    }
+    return 0;
 }
 
 uint64_t nk_d3d_next_frame(uint32_t *out_w, uint32_t *out_h) {
@@ -1110,8 +1151,13 @@ uint64_t nk_d3d_next_frame(uint32_t *out_w, uint32_t *out_h) {
 void nk_d3d_present(void) {
     if (!g_swapchain || !g_win_dev) return;
     EnterCriticalSection(&g_win_dev->lock);
-    IDXGISwapChain1_Present(g_swapchain, 1, 0);
+    HRESULT hr = IDXGISwapChain1_Present(g_swapchain, 1, 0);
     LeaveCriticalSection(&g_win_dev->lock);
+    if (FAILED(hr)) {
+        g_win_dev->lost = 1;
+        nk_win_request_redraw();
+        return;
+    }
     if (g_nk_win.hwnd) ValidateRect(g_nk_win.hwnd, NULL);
     nk_win_uncloak();
 }
@@ -1121,29 +1167,8 @@ int32_t nk_d3d_swapchain_active(void) {
 }
 
 void nk_d3d_window_shutdown(void) {
-    if (g_win_dev) {
-        EnterCriticalSection(&g_win_dev->lock);
-        ID3D11RenderTargetView *null_rtv = NULL;
-        ID3D11DeviceContext_OMSetRenderTargets(g_win_dev->ctx, 1, &null_rtv, NULL);
-        release_backbuffer();
-        LeaveCriticalSection(&g_win_dev->lock);
-    } else {
-        release_backbuffer();
-    }
-    if (g_swapchain) {
-        IDXGISwapChain1_Release(g_swapchain);
-        g_swapchain = NULL;
-    }
-    if (g_win_queue) {
-        dev_release(g_win_queue->owner);
-        free(g_win_queue);
-        g_win_queue = NULL;
-    }
-    if (g_win_dev) {
-        dev_release(g_win_dev);
-        g_win_dev = NULL;
-    }
-    g_swap_w = 0;
-    g_swap_h = 0;
+    detach_window_d3d();
+    while (g_retired_count) dev_release(g_retired[--g_retired_count]);
+    g_software = false;
 }
 #endif
