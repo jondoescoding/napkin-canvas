@@ -397,6 +397,19 @@ test "image cards load and missing files are reported once" {
     }
 }
 
+test "on Windows a card shows no file on a server its board is not on" {
+    if std.os.target() is .Windows {
+        provide { std.sys.Host } {
+            for raw in [
+                "//server/share/x.png", "\\\\server\\share\\x.png", "file:////server/share/x.png", "file://\\\\server\\share\\x.png",
+                "/??/UNC/server/share/x.png", "//?/UNC/server/share/x.png", "//?/C:/../UNC/server/share/x.png", "file:///??/UNC/server/share/x.png",
+            ] {
+                assert resolve_source_path(raw, deck_dir(), "C:/nowhere").is_none()
+            }
+        }
+    }
+}
+
 test "source paths and font steps" {
     provide { std.sys.Host } {
         let base = deck_dir()
@@ -406,7 +419,8 @@ test "source paths and font steps" {
         assert resolve_source_path("https://example.com/a.png", base, "/nowhere").is_none()
         assert resolve_source_path("  ", base, "/nowhere").is_none()
 
-        assert resolve_source_path("~/deck/a.html", base, "/nowhere") == .Some("/nowhere/deck/a.html")
+        let home = if std.os.target() is .Windows { "C:/nowhere" } else { "/nowhere" }
+        assert resolve_source_path("~/deck/a.html", base, home) == .Some("$home/deck/a.html")
 
         assert parse_css_px("86px") == .Some(86.0)
         assert parse_css_px("1.5rem") == .Some(24.0)

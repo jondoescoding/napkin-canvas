@@ -127,6 +127,7 @@ fn ArtboardDoc.build(mut e: Engine, move path: Option<str>, move html: str, move
 needs { sk.Lib, std.sys.Fs } {
     let d = ArtboardDoc.blank(mut e, dom.parse(html), base, viewport, scale)
     d.folder = e.folder_for(path, base)
+    d.net.from = path.clone() ?? ""
     d.path = path
     d.source_map = src.SourceMap.parse(html)
     d.html = html
