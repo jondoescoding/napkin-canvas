@@ -287,6 +287,8 @@ fn BoardView.pin_agent_note(mut v: BoardView, mut ui: render.Ui, pin: model.Elem
 
 // ---- PDF
 
+priv const NO_SAVE_DIALOG: str = "PDF not saved: the save dialog is unavailable"
+
 /// The selected artboards in deck order, or the one being edited.
 fn BoardView.selected_artboards(v: BoardView) -> Vec<str> {
     let ids: Vec<str> = []
@@ -306,18 +308,12 @@ fn BoardView.export_pdf(mut v: BoardView, compression: pdf.PdfCompression) needs
     }
     let name = "${if ids.len() == 1 { "slide-export" } else { EXPORT_NAME }}$suffix.pdf"
     let automated = (std.sys.Env.var("NAPKIN_QA_SOCK") ?? "") != ""
-    if !automated {
-        if mac.save_file("Export PDF", v.folder, name) is .Some(token) {
-            v.pending_pdf = .Some(PendingPdfExport { token, ids, compression })
-            return
-        }
-    }
-    // Headless tests and QA automation have no interactive user to dismiss a native Save As modal.
     if automated || mac.window_id() == 0 {
-        v.write_pdf(ids, compression, std.path.join(v.folder, name))
-    } else {
-        v.show_toast("A save dialog is already open")
+        return v.write_pdf(ids, compression, std.path.join(v.folder, name))
     }
+    if v.pending_pdf.is_some() { return v.show_toast("A save dialog is already open") }
+    let .Some(token) = mac.save_file("Export PDF", v.folder, name) else { return v.show_toast(NO_SAVE_DIALOG) }
+    v.pending_pdf = .Some(PendingPdfExport { token, ids, compression })
 }
 
 /// Finishes a pending PDF export once the Save As dialog closes. Returns true if `token` was ours.
@@ -326,6 +322,10 @@ fn BoardView.on_pdf_dialog(mut v: BoardView, token: u64, path: Option<str>) -> b
     if pending.token != token { return false }
     v.pending_pdf = .None
     let .Some(chosen) = path else { return true }
+    if chosen.is_empty() {
+        v.show_toast(NO_SAVE_DIALOG)
+        return true
+    }
     let target = if chosen.ends_with(".pdf") || chosen.ends_with(".PDF") { chosen.clone() } else { "$chosen.pdf" }
     // Appending `.pdf` after the picker closes could land on an existing file the picker never
     // asked to overwrite; re-open the dialog on the final name so the OS asks first.

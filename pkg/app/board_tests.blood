@@ -281,6 +281,25 @@ test "a pasted picture becomes a file and a card, and undo leaves the file" {
     }
 }
 
+test "pdf save dialog distinguishes cancellation and an unavailable picker" {
+    provide { std.sys.Host, gpu.Metal, mac.ImageIo, mac.Sys, mac.Waker, sk.Lib } {
+        let temp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let running = server_in(canonical(temp.path()), "pdf-dialog", true)?
+        defer running.close()
+        let v = quiet_view(running)?
+        defer BoardView.free(move v)
+
+        v.pending_pdf = .Some(PendingPdfExport { token: 1, ids: [], compression: .Original })
+        assert !v.on_pdf_dialog(2, .Some("")) && v.pending_pdf.is_some()
+        assert v.on_pdf_dialog(1, .None) && v.pending_pdf.is_none() && v.toast.is_none()
+
+        v.pending_pdf = .Some(PendingPdfExport { token: 3, ids: [], compression: .Original })
+        assert v.on_pdf_dialog(3, .Some("")) && v.pending_pdf.is_none()
+        assert v.status_text() == .Some("PDF not saved: the save dialog is unavailable")
+    }
+}
+
 test "pdf save dialog does not silently overwrite an existing pdf when adding the extension" {
     provide { std.sys.Host, gpu.Metal, mac.ImageIo, mac.Sys, mac.Waker, sk.Lib } {
         let temp = std.test.TempDir.new()?
