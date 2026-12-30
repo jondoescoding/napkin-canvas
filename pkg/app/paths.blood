@@ -18,4 +18,15 @@ priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
 }
 
 /// `path` with its links resolved, or as it is when nothing is there.
-priv fn canonical(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) catch { _ => path.clone() } }
+priv fn canonical(path: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Err(_) { return doc.clean_path(path) }
+    doc.clean_path(std.sys.Fs.resolve(path) catch { _ => path.clone() })
+}
+
+/// Whether `path` is rooted on the current OS (POSIX `/...`, or Windows `C:/...`, `C:\...`, `\\...`).
+priv fn is_abs_path(path: str) -> bool {
+    if path.starts_with("/") { return true }
+    if !(std.os.target() is .Windows) { return false }
+    if path.starts_with("\\") { return true }
+    path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+}

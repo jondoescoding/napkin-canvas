@@ -2,7 +2,7 @@
 
 `napkin open DIR`, or a click on the home screen, shows the artboards of a folder as cards, in the order of their file names. The app watches the folder. When any editor or agent saves a file, its artboard is drawn again.
 
-The keys are written as on a Mac. On Linux `Cmd` is `Ctrl` and `Option` is `Alt`, `Ctrl+Backspace` and `Ctrl` with an arrow go by words, and `Ctrl+Q` ends the app.
+The keys are written as on a Mac. On Linux and Windows `Cmd` is `Ctrl` and `Option` is `Alt`, `Ctrl+Backspace` and `Ctrl` with an arrow go by words, and `Ctrl+Q` ends the app.
 
 - [Where your boards are](#where-your-boards-are)
 - [Tabs](#tabs)

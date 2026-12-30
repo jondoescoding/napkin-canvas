@@ -37,8 +37,10 @@ pub struct Frame {
 
 pub fn Frames.new() -> Frames needs { Drawing, std.sys.Env } fails { AppError } {
     let way = std.sys.Env.var("NAPKIN_GPU") ?? ""
-    if mac.metal_device() == 0 || mac.metal_queue() == 0 { fail AppError.Metal("no graphics device") }
-    Frames.on(mac.metal_device(), mac.metal_queue(), way)
+    if way == "cpu" { mac.use_software_surface() }
+    let (device, queue) = (mac.metal_device(), mac.metal_queue())
+    if !(std.os.target() is .Windows) && (device == 0 || queue == 0) { fail AppError.Metal("no graphics device") }
+    Frames.on(device, queue, way)
 }
 /// `gpu` on this device, or the CPU when it cannot be used there. `way` is what `NAPKIN_GPU` says: `cpu` for the CPU at
 /// once, `refuse` for a `gpu` that fails.
@@ -94,10 +96,20 @@ pub fn Frames.keep_only(mut f: Frames, names: Vec<u32>) needs { gpu.Metal } { if
 /// is shown by `finish`.
 pub fn Frames.begin(mut f: Frames) -> Option<Frame> needs { Drawing } {
     let asked = mac.now_ns()
+    if std.os.target() is .Windows && f.is_by_cpu() && f.device != 0 && !mac.metal.is_lost(f.device) {
+        mac.use_software_surface()
+    }
     let .Some(drawable) = mac.next_drawable() else { return .None }
-    // This frame names what is lost with the old device
-    if mac.metal_device() != f.device { mac.request_redraw() }
-    f.move_to(mac.metal_device(), mac.metal_queue())
+    let device = mac.metal_device()
+    if device != f.device {
+        f.move_to(device, mac.metal_queue())
+        // Prepare ran with the old device's textures. Start again after invalidating them.
+        if std.os.target() is .Windows {
+            mac.discard_drawable()
+            return .None
+        }
+        mac.request_redraw()
+    }
     f.began_ns = mac.now_ns()
     f.waited_ns = f.began_ns - asked
     let scale = mac.scale_factor().to_f32()
@@ -109,11 +121,19 @@ pub fn Frames.begin(mut f: Frames) -> Option<Frame> needs { Drawing } {
 pub fn Frames.finish(mut f: Frames, move frame: Frame, ui: render.Ui) needs { Drawing } {
     let Frame { drawable, canvas } = move frame
     let p = canvas.finish()
-    let drawn = f.paint(mac.metal_device(), mac.metal_queue(), drawable.texture, drawable.width.to_i32(), drawable.height.to_i32(), p, ui.images)
+    let (w, h) = (drawable.width.to_i32(), drawable.height.to_i32())
+    let drawn = if drawable.texture == 0 {
+        let ok = mac.present_pixels(shot.window_pixels(p, ui.images, w, h), w, h)
+        f.failures = if ok { 0 } else { f.failures + 1 }
+        ok
+    } else {
+        f.paint(mac.metal_device(), mac.metal_queue(), drawable.texture, w, h, p, ui.images)
+    }
     f.drew_ns = mac.now_ns() - f.began_ns
     if drawn {
         f.shown += 1
-        return mac.present()
+        if drawable.texture != 0 { mac.present() }
+        return
     }
     mac.discard_drawable()
     if f.failures <= MOST_FAILURES * 2 { mac.request_redraw() }

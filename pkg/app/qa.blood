@@ -8,6 +8,7 @@ namespace app
 /// One command. Which fields count depends on `op`.
 @derive(std.Json)
 pub struct QaCommand {
+    token: str = ""
     op: str = ""
     x: Option<f64> = .None
     y: Option<f64> = .None
@@ -74,18 +75,54 @@ pub fn Qa.release(move q: Qa) {
     std.sync.Channel.release(move answers)
 }
 
+priv fn qa_loopback_addr(spec: str) -> Option<std.sys.SocketAddr> {
+    if !spec.starts_with("127.0.0.1:") { return .None }
+    let port = (try std.num.parse_u64(spec[10..])).ok()?
+    if port == 0 || port > 65535 { return .None }
+    (try std.sys.SocketAddr.parse_ip("127.0.0.1", port.to_u16())).ok()
+}
+
+priv fn qa_token() -> Option<str> needs { std.sys.Env } {
+    let token = std.sys.Env.var("NAPKIN_QA_TOKEN")?
+    if token.len() < 32 || token.len() > 128 { return .None }
+    for b in std.bytes.of_str(token) { if b < 33 || b > 126 { return .None } }
+    .Some(token)
+}
+
 /// Ends `listen`.
-pub fn Qa.close(q: Qa) needs { std.sys.Net, std.sys.Unix } {
+pub fn Qa.close(q: Qa) needs { std.sys.Net, std.sys.Unix, std.sys.Env } {
     if q.path.is_empty() { return }
     q.asked.close()
     q.answers.close()
+    if qa_loopback_addr(q.path) is .Some(addr) {
+        if qa_token().is_none() { return }
+        if (try std.sys.Net.connect(addr, .None)) is .Ok(last) { std.sys.Net.close(move last) ?? () }
+        return
+    }
+    if std.os.target() is .Windows { return }
     // The listener waits for a connection: this is the last one.
     if (try std.sys.Unix.connect(q.path)) is .Ok(last) { std.sys.Net.close(move last) ?? () }
 }
 
 /// Listens until `close`. Nothing to do without a path.
-pub fn Qa.listen(q: Qa) needs { mac.Waker, std.sys.Fs, std.sys.Net, std.sys.Stdio, std.sys.Unix } {
+pub fn Qa.listen(q: Qa) needs { mac.Waker, std.sys.Fs, std.sys.Net, std.sys.Stdio, std.sys.Unix, std.sys.Env, std.sys.Clock, std.sys.Poll } {
     if q.path.is_empty() { return }
+    if qa_loopback_addr(q.path) is .Some(addr) {
+        let .Some(token) = qa_token() else { return warn("NAPKIN_QA_SOCK: TCP requires NAPKIN_QA_TOKEN (32–128 printable ASCII characters without spaces)") }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 8 }) catch { why => return warn("NAPKIN_QA_SOCK: ${io_text(why)}") }
+        while !q.asked.is_closed() {
+            match move (try std.sys.Net.accept(listener)) {
+                .Ok(peer) => {
+                    q.serve(peer, .Some(token.clone()))
+                    std.sys.Net.close(move peer) ?? ()
+                }
+                .Err(_) => break
+            }
+        }
+        std.sys.Net.close(move listener) ?? ()
+        return
+    }
+    if std.os.target() is .Windows { return }
     std.sys.Fs.remove(q.path) ?? ()
     let listener = std.sys.Unix.listen(q.path, 8) catch { why => return warn("NAPKIN_QA_SOCK: ${io_text(why)}") }
     let me = own_uid()
@@ -93,7 +130,7 @@ pub fn Qa.listen(q: Qa) needs { mac.Waker, std.sys.Fs, std.sys.Net, std.sys.Stdi
         match move (try std.sys.Unix.accept(listener)) {
             .Ok(peer) => {
                 // Whoever can reach the socket's file can connect; only this user is answered.
-                if me.is_some() && uid_behind(peer) == me { q.serve(peer) }
+                if me.is_some() && uid_behind(peer) == me { q.serve(peer, .None) }
                 std.sys.Net.close(move peer) ?? ()
             }
             .Err(_) => break
@@ -118,19 +155,40 @@ priv fn own_uid() -> Option<u32> needs { std.sys.Net, std.sys.Unix } {
     uid
 }
 
-priv fn Qa.serve(q: Qa, peer: std.os.Fd) needs { mac.Waker, std.sys.Net } {
+/// One stalled client must not hold the listener open when the window closes.
+priv fn Qa.read_line(q: Qa, peer: std.os.Fd) -> Option<std.bytes.Bytes> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Ok(poller) = move (try std.sys.Poll.open()) else { return .None }
+    let p = move poller
+    defer std.sys.Poll.close(mut p) ?? ()
+    if (try std.sys.Poll.register_fd(mut p, peer.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_err() { return .None }
+    let deadline = std.sys.Clock.now() + 2_000_000_000
     let line = std.bytes.Bytes.with_capacity(256)
+    let limit: u64 = 1024 * 1024
     while line.is_empty() || line.byte(line.len() - 1) != '\n' {
-        let got = std.sys.Net.recv_upto(peer, mut line, 65536) catch { _ => return }
+        let left = deadline.saturating_sub(std.sys.Clock.now())
+        if q.asked.is_closed() || left == 0 || line.len() >= limit { return .None }
+        let events: Vec<std.sys.PollEvent> = []
+        let n = std.sys.Poll.wait(mut p, mut events, .Some(std.num.min(left, 100_000_000))) catch { _ => return .None }
+        if n == 0 { continue }
+        let got = std.sys.Net.recv_upto(peer, mut line, std.num.min(65536, limit - line.len())) catch { _ => return .None }
         if got == 0 { break }
     }
-    if line.is_empty() { return }
+    if line.is_empty() { .None } else { .Some(move line) }
+}
+
+fn Qa.serve(q: Qa, peer: std.os.Fd, expected: Option<str>) needs { mac.Waker, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(line) = move q.read_line(peer) else { return }
     let answer = ""
     try {
         let command = std.json.decode_bytes<QaCommand>(line.view_of())?
+        if expected is .Some(secret) && !web.constant_time_eq(command.token, secret) { return }
+        command.token = ""
         if q.asked.send(move command).is_ok() { mac.wake() }
         answer = q.answers.recv() catch { _ => refusal("app closed") }
-    } catch { why => answer = refusal("bad json: $why") }
+    } catch { why => {
+        if expected.is_some() { return }
+        answer = refusal("bad json: $why")
+    } }
     answer.push("\n")
     std.sys.Net.send(peer, std.bytes.of_str(answer)) ?? ()
 }
