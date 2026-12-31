@@ -416,6 +416,7 @@ test "source paths and font steps" {
         let resolved = resolve_source_path("01-cover.html", base, "/nowhere") ?? ""
         assert resolved == "$base/01-cover.html"
         assert resolve_source_path("file://$resolved", "/", "/nowhere") == .Some(resolved.clone())
+        assert resolve_source_path(doc.url_of_path(resolved), base, "/nowhere") == .Some(resolved.clone())
         assert resolve_source_path("https://example.com/a.png", base, "/nowhere").is_none()
         assert resolve_source_path("  ", base, "/nowhere").is_none()
 

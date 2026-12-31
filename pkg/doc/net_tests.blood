@@ -43,6 +43,7 @@ test "on Windows a link leads to files on a drive and never to a server" {
         }
         assert n.path_of(resolve_url(base, "img/x%20y.png") ?? "") == .Some("C:/board/img/x y.png")
         assert n.path_of("file:///d:/x.png") == .Some("d:/x.png")
+        assert n.path_of("file:///Z:/deck/my%20slide.html") == .Some("Z:/deck/my slide.html")
         assert n.path_of("file://localhost/C:/x.png") == .Some("C:/x.png")
 
         // A board opened from a share keeps its pictures.

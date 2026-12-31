@@ -409,10 +409,9 @@ priv fn real_folder(path: str) -> str needs { std.sys.Fs } {
 }
 
 /// The folder for the frames of a page at `path`: the engine's when the page is in it, else its own.
-fn Engine.folder_for(e: Engine, path: Option<str>, base: str) -> str needs { std.sys.Fs } {
-    let file = path.clone() ?? (path_of_url(base) ?? "")
-    if file == "" || path.is_none() && !may_open(file, "") { return "" }
-    let own = real_folder(file)
+fn Engine.folder_for(e: Engine, path: Option<str>, from: str) -> str needs { std.sys.Fs } {
+    if from == "" { return "" }
+    let own = if path is .Some(file) { real_folder(file) } else { from.clone() }
     let folder: str = if e.folder == "" { "" } else { std.sys.Fs.resolve(e.folder) catch { _ => "" } }
     if is_inside("$own/x", folder) { folder } else if own == "" { "/" } else { own }
 }

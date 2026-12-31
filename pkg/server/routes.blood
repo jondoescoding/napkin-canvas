@@ -294,7 +294,8 @@ priv fn asked_scale(request: web.Request) -> f32 fails { ServerError } {
 priv fn picture_of(card: model.Card, folder: str) -> web.Response needs { std.sys.Fs } fails { ServerError } {
     let said = card.image ?? ""
     let missing = ServerError.not_found("The picture of ${card.code ?? card.id} is not on this machine")
-    if is_url(said) || !is_image(said) || !doc.may_open(said, folder) { fail missing }
+    if is_url(said) || !is_image(said) { fail missing }
+    if !doc.may_open(said, folder) { fail elsewhere(said) }
     let path = real_path(said) catch { _ => fail missing }
     if !is_image(path) || !is_file(path) { fail missing }
     file_response(path, move missing)?

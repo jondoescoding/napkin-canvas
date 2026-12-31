@@ -20,7 +20,7 @@ pub struct FileNet {
     pub missing_files: Vec<str> = []
     /// Bytes of style sheets read, which count for documents in frames.
     priv read: u64 = 0
-    /// The artboard's file: see `may_open`.
+    /// The file or directory supplied by the caller, shared by child frames.
     priv from: str = ""
 }
 

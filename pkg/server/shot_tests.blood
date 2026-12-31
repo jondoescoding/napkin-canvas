@@ -74,7 +74,7 @@ test "on Windows a card has the server open nothing on another computer" {
                 let page = model.Card { id: "a", kind: .Artboard, x: 0.0, y: 0.0, w: 9.0, h: 9.0, html_path: .Some(path.clone()) }
                 let picture = model.Card { id: "b", kind: .Image, x: 0.0, y: 0.0, w: 9.0, h: 9.0, image: .Some(path.clone()) }
                 assert (try source_of(page, "C:/board")) is .Err(why) && why.message.contains("another computer")
-                assert (try picture_of(picture, "C:/board")).is_err()
+                assert (try picture_of(picture, "C:/board")) is .Err(why) && why.message.contains("another computer")
             }
         }
     }
